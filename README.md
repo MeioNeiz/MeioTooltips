@@ -2,7 +2,7 @@
 
 Short item tooltips: the lines other addons pile at the bottom move into Blizzard's own.
 
-For WoW Forever.
+For WoW Forever. Does one job: tidying item tooltips. Works alongside Pawn and RestedXP.
 
 ![A cloak's tooltip side by side: before, Pawn's line and RestedXP's guide header with four
 guide lines at the bottom; with Meio Tooltips, four lines shorter, Pawn's score and upgrade
@@ -27,7 +27,7 @@ Each addon's lines go where they belong, and only when that addon is installed.
 ![Sporid Cape tooltip: Pawn's 123.4 +12%, ForeverGear's 92 +20 and GearQuest's #3 72 +12
 on the right of the armour line](docs/gear.png)
 
-Settings: Esc > Options > AddOns > MeioTooltips, or `/meiotooltips`.
+Settings: Esc > Options > AddOns > MeioTooltips, or `/meiotooltips`. New extras start off.
 
 ## Slash commands
 
