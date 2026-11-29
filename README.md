@@ -17,6 +17,8 @@ Each addon's lines go where they belong, and only when that addon is installed.
 - **RestedXP Guides**: "Item used in guide" becomes one line, every guide named once
 - **ForeverGear** and **GearQuest**: their score, gain and rank join Pawn's on the armour
   (or damage) line; their own lines and GearQuest's other-spec ranks hide
+- **Forever Leveling BiS**: its boxed block becomes one plain line with the standing, score
+  and upgrade (needs Meio BiS Extras' patch, see `bis` below)
 - **Meionomics**: its price sits right under Sell Price
 - **Any line you never read**: hover an item, type `/meiotooltips hide` and pick its number,
   or `/meiotooltips hide <text>`; it hides on every item
@@ -35,9 +37,10 @@ Settings: Esc > Options > AddOns > MeioTooltips, or `/meiotooltips`.
   addon's lines or leave them
 - `/meiotooltips hide`: over an item, its lines numbered; `hide <n>` or `hide <text>` hides
   them; `/meiotooltips unhide <n|text|all>` shows them again
-- `/meiotooltips bis on|off`: Forever Leveling BiS's verdict and score folded in with the
-  other addons' lines (needs a Leveling BiS version that lets other addons take over its
-  block; the current one doesn't yet)
+- `/meiotooltips bis on|off`: Forever Leveling BiS's verdict and score as one plain line in
+  place of its boxed block (Shift adds each spec). Needs the one-off patch that
+  [Meio BiS Extras](https://addons.wago.io/addons/meiobisextras) installs; without it the
+  block stays as it is
 - `/meiotooltips reset`: back to the defaults
 
 ## Install
