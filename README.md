@@ -2,7 +2,7 @@
 
 Short item tooltips: the lines other addons pile at the bottom move into Blizzard's own.
 
-For WoW Forever. Does one job: tidying item tooltips. Works alongside Pawn and RestedXP.
+For WoW Forever. Does one job: tidying item tooltips. Works alongside Pawn, RestedXP and ItemTree.
 
 ![A cloak's tooltip side by side: before, Pawn's line and RestedXP's guide header with four
 guide lines at the bottom; with Meio Tooltips, four lines shorter, Pawn's score and upgrade
@@ -14,7 +14,8 @@ Each addon's lines go where they belong, and only when that addon is installed.
 
 - **Pawn**: the item's score and upgrade percentage sit beside the weapon's damage, the
   armour or the last stat; its scale line hides
-- **RestedXP Guides**: "Item used in guide" becomes one line, every guide named once
+- **RestedXP Guides**: "Item used in guide" becomes one line, every guide named once; or
+  hide those lines altogether (`rxphide`, off by default)
 - **ForeverGear** and **GearQuest**: their score, gain and rank join Pawn's on the armour
   (or damage) line; their own lines and GearQuest's other-spec ranks hide
 - **Forever Leveling BiS**: its boxed block becomes one plain line with the standing, score
@@ -35,6 +36,8 @@ Settings: Esc > Options > AddOns > MeioTooltips, or `/meiotooltips`. New extras 
 - `/meiotooltips help`: every command
 - `/meiotooltips pawn on`, `fg on`, `gq on`, `rxp on`, `meio on` (or `off`): fold that
   addon's lines or leave them
+- `/meiotooltips rxphide on|off`: hide RestedXP's "Item used in guide" lines (Shift shows
+  them)
 - `/meiotooltips hide`: over an item, its lines numbered; `hide <n>` or `hide <text>` hides
   them; `/meiotooltips unhide <n|text|all>` shows them again
 - `/meiotooltips bis on|off`: Forever Leveling BiS's verdict and score as one plain line in

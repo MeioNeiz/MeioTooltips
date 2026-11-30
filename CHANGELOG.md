@@ -1,5 +1,13 @@
 # Meio Tooltips
 
+## 2.1.0
+
+- Works beside ItemTree: its divider line stays on its own block instead of moving onto
+  other lines. With ItemTree on, lines Meio Tooltips folds away shrink in place rather than
+  the lines below moving up
+- New option, off by default: RestedXP hidden (`/meiotooltips rxphide on`, or the checkbox in
+  Settings) hides RestedXP's "Item used in guide" lines; hold Shift to see them
+
 ## 2.0.2
 
 - Non-English clients: the upgrade verdict goes on the weapon's DPS line or the armour line,

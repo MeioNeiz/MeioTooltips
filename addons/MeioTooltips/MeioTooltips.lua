@@ -2,7 +2,7 @@
 --   Pawn: its score and upgrade % move beside the stat line, the scale line hides (Shift
 --     shows it)
 --   ForeverGear, GearQuest: their score, gain and rank join Pawn's beside the stat line
---   RestedXP: "Item used in guide" lines merge into as few as fit, each guide once
+--   RestedXP: "Item used in guide" lines merge into as few as fit, each guide once, or hide
 --   Meionomics: its verdict rows move up under Sell Price
 --   Leveling BiS: its verdict as a plain line in place of its own block (adds lines, so it is
 --     a post-call, not a fold)
@@ -11,7 +11,8 @@
 -- and Pawn shows it again after adding its trainer line. Each fold must be idempotent: once
 -- applied, the line it looks for no longer matches.
 
-local DEFAULTS = { pawn = true, fg = true, gq = true, rxp = true, meio = true, bis = true }
+local DEFAULTS = { pawn = true, fg = true, gq = true, rxp = true, rxphide = false, meio = true,
+  bis = true }
 local db = DEFAULTS
 
 local TOOLTIPS = { "GameTooltip", "ItemRefTooltip", "ShoppingTooltip1", "ShoppingTooltip2" }
@@ -95,6 +96,56 @@ local function Compact(line, n)
     end
   end
   return moved
+end
+
+-- ItemTree keeps its divider, section rules and hint by line number and redraws them there on
+-- the next frame, so moving lines puts its divider on someone else's text. With it loaded no
+-- line moves: emptied lines shrink in place instead (ItemTree shrinks its own gaps this way).
+-- The client keeps a FontString's font through clears, so the font object goes back on clear
+local INDEX_ADDONS = { "ItemTree" }
+local SHRUNK = 1
+local shrunk = setmetatable({}, { __mode = "k" })
+
+local function KeepsIndexes()
+  for _, name in ipairs(INDEX_ADDONS) do
+    if C_AddOns.IsAddOnLoaded(name) then return true end
+  end
+end
+
+local function Unshrink(fs)
+  local object = shrunk[fs]
+  if not object then return end
+  shrunk[fs] = nil
+  fs:SetFontObject(object)
+  return true
+end
+
+local function Shrink(fs)
+  if shrunk[fs] then return end
+  local object = fs:GetFontObject()
+  local font, _, flags = fs:GetFont()
+  if not (object and font) then return end
+  shrunk[fs] = object
+  fs:SetFont(font, SHRUNK, flags)
+  return true
+end
+
+local function ShrinkEmpty(line, n)
+  local changed = false
+  for i = 2, n do
+    local left, right = line(i)
+    local Set = Empty(left, right) and Shrink or Unshrink
+    changed = Set(left) or changed
+    if right then changed = Set(right) or changed end
+  end
+  return changed
+end
+
+-- the lines are already gone from NumLines when OnTooltipCleared runs
+local function UnshrinkAll(tip)
+  for fs in pairs(shrunk) do
+    if fs:GetParent() == tip then Unshrink(fs) end
+  end
 end
 
 -- Compact leaves emptied lines at the bottom. Whether the client gives them height is
@@ -282,6 +333,10 @@ local function FoldRXP(tip, line, n)
         if not (Readable(t) and t:sub(1, #RXP_ICON) == RXP_ICON) then break end
         rows[#rows + 1] = j
       end
+      if db.rxphide then
+        for _, j in ipairs(rows) do Hide(line(j)) end
+        return true
+      end
       local out, seen = { RXP_LEAD }, {}
       for _, j in ipairs(rows) do
         local guide = line(j):GetText():gsub("^" .. RXP_PREFIX:gsub("\n", "%%c"), "")
@@ -347,6 +402,17 @@ local function FoldBest(tip, line, n)
     if text:sub(1, #SELL_PREFIX) == SELL_PREFIX then slot = i + 1 end
   end
   if not slot or slot == first then return end
+  -- ItemTree's block starts with its blank gap line; rows moved past it move its divider
+  if KeepsIndexes() then
+    local it = rawget(_G, "ItemTree")
+    local keep = type(it) == "table" and it.Keep
+    local gap = type(keep) == "table" and type(keep.GAP_TEXT) == "string" and keep.GAP_TEXT
+      or " "
+    for i = slot, first - 1 do
+      local text = line(i):GetText()
+      if Readable(text) and (text == gap or text:match("^ +$")) then return end
+    end
+  end
   local k = last - first + 1
   local states = {}
   for i = slot, last do states[i] = Grab(line(i)) end
@@ -555,11 +621,18 @@ local function Fold(tip)
   changed = db.pawn and FoldPawn(tip, line, n) or changed
   changed = db.fg and FoldFG(tip, line, n) or changed
   changed = db.gq and FoldGQ(tip, line, n) or changed
-  changed = db.rxp and FoldRXP(tip, line, n) or changed
+  changed = (db.rxp or db.rxphide) and FoldRXP(tip, line, n) or changed
   changed = HideChosen(tip, line, n) or changed
   if changed then emptied[tip] = true end
-  -- lines added on a later Show (Meionomics' Shift ledger) land below the emptied ones
-  local moved = emptied[tip] and Compact(line, n)
+  local moved
+  if not emptied[tip] then
+    moved = false
+  elseif KeepsIndexes() then
+    moved = ShrinkEmpty(line, n)
+  else
+    -- lines added on a later Show (Meionomics' Shift ledger) land below the emptied ones
+    moved = Compact(line, n)
+  end
   if changed or moved then
     busy = true
     tip:Show()
@@ -583,6 +656,7 @@ local function Install()
       hooksecurefunc(tip, "Show", Safe)
       pcall(tip.HookScript, tip, "OnTooltipCleared", function()
         folded[tip], emptied[tip], tip.meioShiftHint = nil, nil, nil
+        UnshrinkAll(tip)
       end)
     end
   end
@@ -608,6 +682,9 @@ local FOLDS = {
   { key = "rxp", label = "RestedXP merged",
     tip = "RestedXP's \"Item used in guide\" lines merge into one (two when there are many),"
       .. " every guide named once (Shift shows RestedXP's own lines). Off: their own lines." },
+  { key = "rxphide", label = "RestedXP hidden",
+    tip = "RestedXP's \"Item used in guide\" lines hide; hold Shift to see them. Off: they show"
+      .. " (merged into one when RestedXP merged is on)." },
   { key = "meio", label = "Meionomics up",
     tip = "Meionomics' price lines move up to just under Sell Price when another addon's lines"
       .. " landed between them. Off: they stay where they were added." },
