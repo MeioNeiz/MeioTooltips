@@ -1,5 +1,11 @@
 # Meio Tooltips
 
+## 2.0.2
+
+- Non-English clients: the upgrade verdict goes on the weapon's DPS line or the armour line,
+  and on the last stat line when stat names aren't in Latin letters (Russian, Korean,
+  Chinese), instead of the item name line
+
 ## 2.0.1
 
 - Ready for Meio Sim (coming soon): for warlocks who have it, its Sim DPS line takes the

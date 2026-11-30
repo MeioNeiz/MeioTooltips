@@ -148,6 +148,16 @@ end
 -- PawnForever adds `|cff33ff99<scale>|r` | `<score>  |cff40ff40<gain>[ with <partner>]|r`
 local PAWN_LEFT = "^|cff33ff99(.-)|r$"
 
+-- The DPS and armour lines as the client words them: Blizzard's templates with the number
+-- (12.5, 12,5) in place of %s. Stat names can be non-ASCII, so stat lines are "+N " alone.
+local function TemplatePattern(template)
+  local escaped = template:gsub("[%(%)%.%%%+%-%*%?%[%]%^%$]", "%%%0")
+  return "^" .. escaped:gsub("%%%%[%d%$]*s", "[%%d%%.,]+") .. "$"
+end
+local DPS_LINE = TemplatePattern(DPS_TEMPLATE or "(%s damage per second)")
+local ARMOR_LINE = TemplatePattern(ARMOR_TEMPLATE or "%s Armor")
+local STAT_LINE = "^[%+%-]%d+%s"
+
 -- Where the upgrade goes: the weapon's DPS line, the armour line, else the last stat line,
 -- else the name line
 function UpgradeTarget(tip, line, before)
@@ -156,8 +166,8 @@ function UpgradeTarget(tip, line, before)
     local left, right = line(i)
     local text = left and left:GetText()
     if Readable(text) and RightFree(right) then
-      if text:find("damage per second%)$") or text:find("^%d+ Armor$") then return right end
-      if text:find("^[%+%-]%d+ %a") then last = right end
+      if text:find(DPS_LINE) or text:find(ARMOR_LINE) then return right end
+      if text:find(STAT_LINE) then last = right end
     end
   end
   if last then return last end
