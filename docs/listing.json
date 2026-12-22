@@ -14,6 +14,11 @@
       "description": "A cloak's tooltip side by side: Pawn and RestedXP lines piled at the bottom, then folded in, four lines shorter"
     },
     {
+      "file": "short-equip.png",
+      "title": "Short Equip lines",
+      "description": "Blizzard's long Equip lines, then as +6 Mana Per 5 Sec and +29 Spell Healing. Off by default: turn it on with /meiotooltips short on"
+    },
+    {
       "file": "shift.png",
       "title": "Hold Shift",
       "description": "Shift brings back Pawn's and RestedXP's own lines and Meionomics' full price detail"
