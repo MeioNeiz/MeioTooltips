@@ -21,6 +21,8 @@ Each addon's lines go where they belong, and only when that addon is installed.
 - **Forever Leveling BiS**: its boxed block becomes one plain line with the standing, score
   and upgrade (needs Meio BiS Extras' patch, see `bis` below)
 - **Meionomics**: its price sits right under Sell Price
+- **Blizzard's own lines** (off at first): Equip lines as "+12 Spell Power"; Soulbound, full
+  durability and requirements you meet hidden; item level on gear
 - **Any line you never read**: hover an item, type `/meiotooltips hide` and pick its number,
   or `/meiotooltips hide <text>`; it hides on every item
 - Hold **Shift** to see the addons' own lines again
@@ -38,6 +40,9 @@ Settings: Esc > Options > AddOns > MeioTooltips, or `/meiotooltips`. New extras 
   addon's lines or leave them
 - `/meiotooltips rxphide on|off`: hide RestedXP's "Item used in guide" lines (Shift shows
   them)
+- `/meiotooltips short on`, `bound on`, `durability on`, `reqs on`, `level on` (or `off`):
+  short Equip lines, hide Soulbound, hide full durability, hide requirements you meet, show
+  item level
 - `/meiotooltips hide`: over an item, its lines numbered; `hide <n>` or `hide <text>` hides
   them; `/meiotooltips unhide <n|text|all>` shows them again
 - `/meiotooltips bis on|off`: Forever Leveling BiS's verdict and score as one plain line in

@@ -1,5 +1,17 @@
 # Meio Tooltips
 
+## 2.2.0
+
+- New: tidy Blizzard's own item lines too. Five switches, all off at first (Esc > Options >
+  AddOns > MeioTooltips, or the commands):
+  - Short Equip lines (`short`): "Equip: Increases damage and healing done by magical spells
+    and effects by up to 12." reads "+12 Spell Power", set bonuses too
+  - Hide Soulbound (`bound`): the Soulbound and Unique lines
+  - Hide durability (`durability`): while the item is undamaged
+  - Hide met reqs (`reqs`): requirements you already meet; the ones you don't stay, in red
+  - Show item level (`level`): on weapons and armour
+- Hold Shift to see Blizzard's lines as the game wrote them
+
 ## 2.1.0
 
 - Works beside ItemTree: its divider line stays on its own block instead of moving onto

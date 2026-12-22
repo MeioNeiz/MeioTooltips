@@ -7,18 +7,26 @@
 --   Leveling BiS: its verdict as a plain line in place of its own block (adds lines, so it is
 --     a post-call, not a fold)
 --   Hidden lines: any line containing a text you chose (/meiotooltips hide), Shift shows them
+--   Blizzard's own item lines: short Equip lines; Soulbound, Unique, full durability and met
+--     requirements dropped before they are drawn (a line pre-call); Shift shows them as the
+--     game wrote them
 -- Runs on every Show: Blizzard shows the tooltip after all TooltipDataProcessor post-calls,
 -- and Pawn shows it again after adding its trainer line. Each fold must be idempotent: once
 -- applied, the line it looks for no longer matches.
 
 local DEFAULTS = { pawn = true, fg = true, gq = true, rxp = true, rxphide = false, meio = true,
-  bis = true }
+  bis = true,
+  level = false, short = false, bound = false, durability = false, reqs = false }
 local db = DEFAULTS
 
 local TOOLTIPS = { "GameTooltip", "ItemRefTooltip", "ShoppingTooltip1", "ShoppingTooltip2" }
 
 local function Readable(text)
   return type(text) == "string" and (not canaccessvalue or canaccessvalue(text))
+end
+
+local function Number(v)
+  return type(v) == "number" and (not canaccessvalue or canaccessvalue(v))
 end
 
 local function Lines(tip)
@@ -209,6 +217,14 @@ local DPS_LINE = TemplatePattern(DPS_TEMPLATE or "(%s damage per second)")
 local ARMOR_LINE = TemplatePattern(ARMOR_TEMPLATE or "%s Armor")
 local STAT_LINE = "^[%+%-]%d+%s"
 
+-- texts ShortStat wrote (green, and they read like stats)
+local shortened = {}
+local function Shortened(left)
+  if not db.short or not shortened[left:GetText()] then return false end
+  local r, g, b = left:GetTextColor()
+  return Number(r) and r < 0.2 and g > 0.9 and b < 0.2
+end
+
 -- Where the upgrade goes: the weapon's DPS line, the armour line, else the last stat line,
 -- else the name line
 function UpgradeTarget(tip, line, before)
@@ -218,7 +234,7 @@ function UpgradeTarget(tip, line, before)
     local text = left and left:GetText()
     if Readable(text) and RightFree(right) then
       if text:find(DPS_LINE) or text:find(ARMOR_LINE) then return right end
-      if text:find(STAT_LINE) then last = right end
+      if text:find(STAT_LINE) and not Shortened(left) then last = right end
     end
   end
   if last then return last end
@@ -504,7 +520,7 @@ local function DisplayedLink(tip)
   if TooltipUtil and TooltipUtil.GetDisplayedItem then
     link = select(2, TooltipUtil.GetDisplayedItem(tip))
   end
-  if not link and tip.GetItem then link = select(2, tip:GetItem()) end
+  if not Readable(link) and tip.GetItem then link = select(2, tip:GetItem()) end
   return Readable(link) and link or nil
 end
 
@@ -576,6 +592,225 @@ local function BlockOff()
   if api and api.GetVerdicts then api.blockOff = db.bis end
 end
 
+------------------------------------------------------------------------------ Blizzard's lines
+-- The game's own item lines, read by the client's format strings so every language matches.
+-- Equip stat lines take the game's short stat names (ITEM_MOD_*_SHORT): "Equip: Increases
+-- damage and healing done by magical spells and effects by up to 12." reads "+12 Spell Power"
+local MAGIC = "[%^%$%(%)%%%.%[%]%*%+%-%?]"
+
+-- a format string as a whole-line pattern, each %d / %1$d / %.1f / %s a capture
+local function FormatPattern(format)
+  local marked = format:gsub("%%%%", "\2"):gsub("%%%d?%$?[%-%d%.]*[dfs]", "\1")
+  return "^" .. marked:gsub(MAGIC, "%%%0"):gsub("\1", "(.-)"):gsub("\2", "%%%%") .. "$"
+end
+
+-- TOOLTIP_ITEM_STAT_<key>_INCREASE whose ITEM_MOD_ short name isn't <key>, <key>_DONE or
+-- <key>_RATING
+local STAT_ALIAS = { CRIT_PERCENT = "CRIT_RATING", HIT_PERCENT = "HIT_RATING",
+  HASTE_PCT = "HASTE_RATING", DODGE_PCT = "DODGE_RATING", PARRY_PCT = "PARRY_RATING",
+  EXPERTISE_PCT = "EXPERTISE_RATING", BLOCK_CHANCE = "BLOCK_RATING",
+  DEFENSE = "DEFENSE_SKILL_RATING", MANA_REGEN = "POWER_REGEN0", DUAL_WIELDING = "DUAL_WIELD",
+  THROWN_WEAPONS = "THROWN" }
+
+local function ShortName(key)
+  key = STAT_ALIAS[key] or key:gsub("^SD_VS_", "SPELL_DAMAGE_VS_")
+    :gsub("^AP_VS_", "ATTACK_POWER_VS_"):gsub("^SKILL_", ""):gsub("TWO%-HANDED_", "TWOHANDED_")
+  for _, k in ipairs({ key, key .. "_DONE", key .. "_RATING" }) do
+    local name = _G["ITEM_MOD_" .. k .. "_SHORT"]
+    -- "Mana Per 5 Sec." loses its full stop
+    if type(name) == "string" and name ~= "" then return (name:gsub("%.$", "")) end
+  end
+end
+
+-- rules: { pattern, sign, name, "%" or "" }; two (healing and damage in one line): { pattern,
+-- healing sign, damage sign, damage first }. Built on the first item tooltip: walks _G once
+local rules, two, setPrefixes
+local function BuildRules()
+  rules, two, setPrefixes = {}, {}, {}
+  local equip = type(ITEM_SPELL_TRIGGER_ONEQUIP) == "string" and ITEM_SPELL_TRIGGER_ONEQUIP
+  if not equip then return end
+  local function Add(list, format, rule)
+    if format:sub(1, #equip) ~= equip then return end
+    -- set bonuses carry the same words without "Equip: "
+    for _, f in ipairs({ format, strtrim(format:sub(#equip + 1)) }) do
+      list[#list + 1] = { FormatPattern(f), unpack(rule) }
+    end
+  end
+  local heal, damage = ITEM_MOD_SPELL_HEALING_DONE_SHORT, ITEM_MOD_SPELL_DAMAGE_DONE_SHORT
+  for name, format in pairs(_G) do
+    if type(name) == "string" and type(format) == "string"
+      and name:sub(1, 18) == "TOOLTIP_ITEM_STAT_" then
+      local key, way = name:match("^TOOLTIP_ITEM_STAT_(.+)_([A-Z]+CREASE)$")
+      local h, d = name:match("^TOOLTIP_ITEM_STAT_SPELL_HEALING_([A-Z]+CREASE)_DAMAGE_([A-Z]+CREASE)$")
+      local _, figures = format:gsub("%%%d?%$?[%-%d%.]*[dfs]", "")
+      if h and figures == 2 and heal and damage then
+        Add(two, format, { h == "INCREASE" and "+" or "-", d == "INCREASE" and "+" or "-",
+          format:match("%%(%d)%$") == "2" })
+      elseif key and not h and figures == 1 then
+        local short = ShortName(key)
+        if short then
+          Add(rules, format, { way == "INCREASE" and "+" or "-", short,
+            format:find("%%%%") and "%" or "" })
+        end
+      end
+    end
+  end
+  for _, format in ipairs({ ITEM_SET_BONUS, ITEM_SET_BONUS_GRAY }) do
+    local prefix = type(format) == "string" and format:match("^(.-)%%s$")
+    if prefix and prefix ~= "" then
+      setPrefixes[#setPrefixes + 1] = "^(" .. prefix:gsub(MAGIC, "%%%0"):gsub("%%%%d", "%%d+")
+        .. ")(.+)$"
+    end
+  end
+end
+
+-- "1.0" reads "1" (a single zero only, so "1,000" stays)
+local function Figure(n)
+  return (n:gsub("^(%d+)[%.,]0$", "%1"))
+end
+
+local function ShortStat(text)
+  for _, r in ipairs(rules) do
+    local n = text:match(r[1])
+    if n and n:find("^[%d%.,]+$") then return r[2] .. Figure(n) .. r[4] .. " " .. r[3] end
+  end
+  for _, r in ipairs(two) do
+    local a, b = text:match(r[1])
+    if a then
+      if r[4] then a, b = b, a end
+      return ("%s%s %s, %s%s %s"):format(r[2], a, ITEM_MOD_SPELL_HEALING_DONE_SHORT, r[3], b,
+        ITEM_MOD_SPELL_DAMAGE_DONE_SHORT)
+    end
+  end
+end
+
+-- English only: "30 sec" reads "30s", "(2 Min Cooldown)" "(2 min cooldown)" and "1.0%" "1%"
+-- on Use, Equip, Chance on hit and Set lines
+local ENGLISH = GetLocale():sub(1, 2) == "en"
+local SPELL_LINE = { "^Use: ", "^Equip: ", "^Chance on hit: ", "^Set: ", "^%(%d+%) Set: " }
+
+local function Tidy(text)
+  local spell
+  for _, p in ipairs(SPELL_LINE) do spell = spell or text:find(p) end
+  if not spell then return end
+  local out = text:gsub("%((%d+) Min Cooldown%)", "(%1 min cooldown)")
+    :gsub("%((%d+) Sec Cooldown%)", "(%1s cooldown)")
+    :gsub("(%d) sec%f[%A]", "%1s"):gsub("(%d+)%.0%%", "%1%%")
+  if out ~= text then return out end
+end
+
+local memo, memoSize = {}, 0
+local function Shorten(text)
+  local done = memo[text]
+  if done ~= nil then return done end
+  local short = ShortStat(text)
+  if not short then
+    for _, p in ipairs(setPrefixes) do
+      local prefix, rest = text:match(p)
+      local s = rest and ShortStat(rest)
+      if s then
+        short = prefix .. s
+        break
+      end
+    end
+  end
+  if short then shortened[short] = true end
+  if not short and ENGLISH then short = Tidy(text) end
+  -- bag and character tooltips refresh several times a second; the cache stays bounded
+  if memoSize > 500 then
+    wipe(memo)
+    memoSize = 0
+  end
+  memo[text], memoSize = short or false, memoSize + 1
+  return short or false
+end
+
+local Hidden
+local function ShortenLines(tip, line, n)
+  if IsShiftKeyDown() or not DisplayedLink(tip) then return end
+  if not rules then BuildRules() end
+  local changed
+  for i = 2, n do
+    local left = line(i)
+    local text = left:GetText()
+    -- a line you hide goes by the game's wording
+    if Readable(text) and text ~= "" and not Hidden(text) then
+      local short = Shorten(text)
+      if short then
+        left:SetText(short)
+        changed = true
+      end
+    end
+  end
+  return changed
+end
+
+local function Patterns(...)
+  local list = {}
+  for i = 1, select("#", ...) do
+    local format = select(i, ...)
+    if type(format) == "string" then list[#list + 1] = FormatPattern(format) end
+  end
+  return list
+end
+local REQUIRES, BOUND, DURABILITY
+
+-- the game draws a requirement white when you meet it and red when you don't
+local function White(color)
+  if type(color) ~= "table" then return false end
+  local r, g, b = color.r, color.g, color.b
+  return Number(r) and r > 0.99 and g > 0.99 and b > 0.99
+end
+
+local function Matches(list, text)
+  for _, p in ipairs(list) do
+    if text:find(p) then return true end
+  end
+end
+
+-- Dropped before the game draws them (a line pre-call returning true), so nothing moves and
+-- no gap is left: a line moved up into one added without wrap would stretch the tooltip.
+-- Only the tooltips players see: addons reading their own hidden tooltip still get every line
+local VISIBLE = {}
+
+local function ItemTooltip(tip)
+  local info = tip.GetProcessingTooltipInfo and tip:GetProcessingTooltipInfo()
+  local data = info and info.tooltipData
+  return data and data.type == Enum.TooltipDataType.Item
+end
+
+local function Drop(tip, data)
+  if not (VISIBLE[tip] and data) or IsShiftKeyDown() or not ItemTooltip(tip) then
+    return false
+  end
+  local text = data.leftText
+  if not (Readable(text) and text ~= "") then return false end
+  if Readable(data.rightText) and data.rightText ~= "" then return false end
+  if not REQUIRES then
+    REQUIRES = Patterns(ITEM_MIN_LEVEL, ITEM_CLASSES_ALLOWED, ITEM_RACES_ALLOWED, ITEM_MIN_SKILL,
+      ITEM_REQ_SKILL, ITEM_REQ_REPUTATION, ITEM_REQ_ALLIANCE, ITEM_REQ_HORDE)
+    BOUND = Patterns(ITEM_SOULBOUND, ITEM_UNIQUE, ITEM_UNIQUE_MULTIPLE)
+    DURABILITY = Patterns(DURABILITY_TEMPLATE)[1]
+  end
+  if db.bound and Matches(BOUND, text) then return true end
+  if db.durability and DURABILITY then
+    local now, max = text:match(DURABILITY)
+    if now and now == max then return true end
+  end
+  -- a coloured part (an unmet class in a list) keeps the line
+  return db.reqs and White(data.leftColor) and not text:find("|c", 1, true)
+    and Matches(REQUIRES, text) or false
+end
+
+local function SafeDrop(tip, data)
+  local ok, drop = pcall(Drop, tip, data)
+  if not ok then
+    geterrorhandler()(drop)
+    return false
+  end
+  return drop
+end
+
 ------------------------------------------------------------------------------ hidden lines
 -- db.hide: lower-case texts; a line whose plain text (no colours, icons) contains one hides
 local function Bare(text)
@@ -585,7 +820,7 @@ local function Bare(text)
   return strtrim(plain)
 end
 
-local function Hidden(text)
+function Hidden(text)
   local plain = Bare(text)
   if not plain or plain == "" then return false end
   plain = plain:lower()
@@ -609,6 +844,43 @@ local function HideChosen(tip, line, n)
 end
 
 ------------------------------------------------------------------------------ wiring
+-- Forever may omit item level entirely. Shift restores hidden requirements, but
+-- the level needed to equip an item is a different number from its item level.
+local levelFormat = ITEM_LEVEL or "Item Level %d"
+local levelPattern = FormatPattern(levelFormat)
+local function AddLevel(tip, data)
+  if not db.level or not VISIBLE[tip] or tip:IsForbidden() then return end
+  local link = DisplayedLink(tip)
+  if not link then return end
+  local _, _, _, _, _, class = C_Item.GetItemInfoInstant(link)
+  if not Number(class) or (class ~= Enum.ItemClass.Weapon and class ~= Enum.ItemClass.Armor) then
+    return
+  end
+  local kind = Enum.TooltipDataLineType and Enum.TooltipDataLineType.ItemLevel
+  if kind and data and data.lines then
+    for _, line in ipairs(data.lines) do
+      if Number(line.type) and line.type == kind then return end
+    end
+  end
+  -- FlareUI and other tooltip addons append their lines outside data.lines.
+  local line = Lines(tip)
+  for i = 2, tip:NumLines() do
+    local left = line(i)
+    local text = left and Bare(left:GetText())
+    if text and text:find(levelPattern) then return end
+  end
+  local ok, level = pcall(C_Item.GetDetailedItemLevelInfo, link)
+  if not ok or not Number(level) or level <= 0 then level = select(4, C_Item.GetItemInfo(link)) end
+  if not Number(level) or level <= 0 then return end
+  local c = NORMAL_FONT_COLOR
+  tip:AddLine(levelFormat:format(level), c.r, c.g, c.b)
+end
+
+local function SafeLevel(tip, data)
+  local ok, err = pcall(AddLevel, tip, data)
+  if not ok then geterrorhandler()(err) end
+end
+
 local busy = false
 local emptied = setmetatable({}, { __mode = "k" })
 local function Fold(tip)
@@ -617,7 +889,8 @@ local function Fold(tip)
   if n < 2 then return end
   local line = Lines(tip)
   placed = nil
-  local changed = db.meio and FoldBest(tip, line, n)
+  local changed = db.short and ShortenLines(tip, line, n)
+  changed = db.meio and FoldBest(tip, line, n) or changed
   changed = db.pawn and FoldPawn(tip, line, n) or changed
   changed = db.fg and FoldFG(tip, line, n) or changed
   changed = db.gq and FoldGQ(tip, line, n) or changed
@@ -649,10 +922,27 @@ local function Safe(tip)
   end
 end
 
+-- runs on every line of every tooltip and can't be taken off again: only once a hide is on
+local dropping
+local function StartDrop()
+  if dropping or not (db.bound or db.durability or db.reqs) then return end
+  if not (TooltipDataProcessor and TooltipDataProcessor.AddLinePreCall) then return end
+  dropping = true
+  -- by line type, and Soulbound has its own (ItemBinding)
+  TooltipDataProcessor.AddLinePreCall(TooltipDataProcessor.AllTypes, SafeDrop)
+end
+
+-- after any setting changed
+local function Apply()
+  BlockOff()
+  StartDrop()
+end
+
 local function Install()
   for _, name in ipairs(TOOLTIPS) do
     local tip = _G[name]
     if tip then
+      VISIBLE[tip] = true
       hooksecurefunc(tip, "Show", Safe)
       pcall(tip.HookScript, tip, "OnTooltipCleared", function()
         folded[tip], emptied[tip], tip.meioShiftHint = nil, nil, nil
@@ -661,9 +951,10 @@ local function Install()
     end
   end
   if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall then
+    TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, SafeLevel)
     TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, SafeBis)
   end
-  BlockOff()
+  Apply()
 end
 ------------------------------------------------------------------------------ settings
 -- Chat toggles and the Settings panel (Esc > Options > AddOns > MeioTooltips) share these
@@ -694,6 +985,30 @@ local FOLDS = {
       .. " replaces. Off: its own block." },
 }
 
+-- the game's own lines; Shift shows them as the game wrote them
+local TRIMS = {
+  { key = "level", label = "Show item level",
+    tip = "Show item level on weapons and armour, including when you hold Shift." },
+  { key = "short", label = "Short Equip lines",
+    tip = "\"Equip: Increases damage and healing done by magical spells and effects by up to 12.\""
+      .. " reads \"+12 Spell Power\", set bonuses too; on Use lines \"30 sec\" reads \"30s\"."
+      .. " Shift shows the game's wording." },
+  { key = "bound", label = "Hide Soulbound",
+    tip = "The Soulbound and Unique lines hide (Binds when picked up or equipped and"
+      .. " Unique-Equipped stay). Shift shows them." },
+  { key = "durability", label = "Hide durability",
+    tip = "Durability hides while the item is undamaged and comes back once it needs repair."
+      .. " Shift shows it." },
+  { key = "reqs", label = "Hide met reqs",
+    tip = "Level, class, race, skill and reputation requirements you already meet hide; the ones"
+      .. " you don't stay, in red. Shift shows them." },
+}
+
+local ALL = {}
+for _, list in ipairs({ FOLDS, TRIMS }) do
+  for _, f in ipairs(list) do ALL[#ALL + 1] = f end
+end
+
 local function Print(msg)
   DEFAULT_CHAT_FRAME:AddMessage("|cffb090ffMeioTooltips:|r " .. msg)
 end
@@ -707,9 +1022,10 @@ local function Cmd(text)
 end
 
 local function Help()
-  Print("folds other addons' tooltip lines into Blizzard's own. Hold Shift for the detail.")
+  Print("folds other addons' tooltip lines into Blizzard's own and trims Blizzard's. Hold Shift"
+    .. " for the detail.")
   local add = DEFAULT_CHAT_FRAME
-  for _, f in ipairs(FOLDS) do
+  for _, f in ipairs(ALL) do
     add:AddMessage(("  %s - %s (now %s)"):format(Cmd("/meiotooltips " .. f.key .. " on||off"),
       f.label, OnOff(db[f.key])))
   end
@@ -798,7 +1114,18 @@ local function Register()
   for _, f in ipairs(FOLDS) do
     local setting = Settings.RegisterAddOnSetting(category, "MEIOTOOLTIPS_" .. f.key:upper(),
       f.key, db, Settings.VarType.Boolean, f.label, DEFAULTS[f.key])
-    if f.key == "bis" then setting:SetValueChangedCallback(BlockOff) end
+    if f.key == "bis" then setting:SetValueChangedCallback(Apply) end
+    Settings.CreateCheckbox(category, setting, f.tip)
+  end
+  if layout and CreateSettingsListSectionHeaderInitializer then
+    layout:AddInitializer(CreateSettingsListSectionHeaderInitializer("Blizzard's lines",
+      "Shorter wording and fewer lines in the game's own item tooltips. Hold Shift for them as"
+        .. " the game wrote them."))
+  end
+  for _, f in ipairs(TRIMS) do
+    local setting = Settings.RegisterAddOnSetting(category, "MEIOTOOLTIPS_" .. f.key:upper(),
+      f.key, db, Settings.VarType.Boolean, f.label, DEFAULTS[f.key])
+    setting:SetValueChangedCallback(Apply)
     Settings.CreateCheckbox(category, setting, f.tip)
   end
   if layout and CreateSettingsListSectionHeaderInitializer then
@@ -831,7 +1158,7 @@ local OLD = "MeioTooltipFold"
 local function OldLoaded() return C_AddOns.IsAddOnLoaded(OLD) end
 
 local BY_KEY = {}
-for _, f in ipairs(FOLDS) do BY_KEY[f.key] = f end
+for _, f in ipairs(ALL) do BY_KEY[f.key] = f end
 
 SLASH_MEIOTOOLTIPS1 = "/meiotooltips"
 -- the old folder, loaded first (OptionalDeps), still owns /tooltipfold
@@ -849,7 +1176,7 @@ SlashCmdList.MEIOTOOLTIPS = function(msg)
     Help()
   elseif f and (arg == "on" or arg == "off" or arg == "") then
     if arg == "" then db[key] = not db[key] else db[key] = arg == "on" end
-    BlockOff()
+    Apply()
     Print(("%s %s"):format(f.label, OnOff(db[key])))
   elseif key == "hide" then
     HideText(arg)
@@ -859,7 +1186,7 @@ SlashCmdList.MEIOTOOLTIPS = function(msg)
     wipe(db)
     for k, v in pairs(DEFAULTS) do db[k] = v end
     db.hide = {}
-    BlockOff()
+    Apply()
     Print("default settings, nothing hidden")
   else
     Print(("unknown command \"%s\""):format(strtrim(msg or "")))
@@ -896,8 +1223,9 @@ f:SetScript("OnEvent", function(_, event, name)
   if event == "ADDON_LOADED" then
     if name == "MeioTooltips" then Load() end
   elseif event == "PLAYER_LOGOUT" then
-    if OldLoaded() and type(MeioTooltipFoldDB) == "table" then
-      MeioTooltipsDB = MeioTooltipFoldDB
+    local old = rawget(_G, "MeioTooltipFoldDB")
+    if OldLoaded() and type(old) == "table" then
+      MeioTooltipsDB = old
     end
   else
     Login()
